@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack",
-    "build": "prisma generate && next build",
-    "start": "next start",
+    "dev": "node init && next dev --turbopack",
+    "build": "node init && prisma generate && next build",
+    "start": "node init && next start",
     "lint": "next lint",
     "postinstall": "prisma generate"
   },
@@ -19,7 +19,7 @@
     "docx": "^9.7.1",
     "html2pdf.js": "^0.14.0",
     "jsonwebtoken": "^9.0.2",
-    "next": "15.4.2",
+    "next": "^16.2.10",
     "react": "19.1.0",
     "react-dom": "19.1.0"
   },
