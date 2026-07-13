@@ -12,6 +12,12 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* Dark mode variables */
+.dark {
+  --background: #111827;
+  --foreground: #f9fafb;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --background: #0a0a0a;
@@ -23,4 +29,310 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Global Input Styling - Force black text in light mode, white text in dark mode */
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="number"],
+input[type="tel"],
+input[type="url"],
+input[type="search"],
+input[type="date"],
+input[type="datetime-local"],
+input[type="time"],
+input[type="month"],
+input[type="week"],
+input[type="file"],
+textarea,
+select {
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+}
+
+/* Dark mode input styling */
+.dark input[type="text"],
+.dark input[type="email"],
+.dark input[type="password"],
+.dark input[type="number"],
+.dark input[type="tel"],
+.dark input[type="url"],
+.dark input[type="search"],
+.dark input[type="date"],
+.dark input[type="datetime-local"],
+.dark input[type="time"],
+.dark input[type="month"],
+.dark input[type="week"],
+.dark input[type="file"],
+.dark textarea,
+.dark select {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* Ensure placeholder text is visible */
+input::placeholder,
+textarea::placeholder {
+  color: #6b7280 !important;
+  opacity: 1 !important;
+}
+
+/* Dark mode placeholder text */
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #9ca3af !important;
+  opacity: 1 !important;
+}
+
+/* Fix autofill styling - Light mode */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-text-fill-color: #000000 !important;
+  -webkit-box-shadow: 0 0 0 30px white inset !important;
+  box-shadow: 0 0 0 30px white inset !important;
+}
+
+/* Fix autofill styling - Dark mode */
+.dark input:-webkit-autofill,
+.dark input:-webkit-autofill:hover,
+.dark input:-webkit-autofill:focus,
+.dark input:-webkit-autofill:active {
+  -webkit-text-fill-color: #ffffff !important;
+  -webkit-box-shadow: 0 0 0 30px #374151 inset !important;
+  box-shadow: 0 0 0 30px #374151 inset !important;
+}
+
+/* Ensure focus states maintain black text in light mode */
+input:focus,
+textarea:focus,
+select:focus {
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+}
+
+/* Dark mode focus states */
+.dark input:focus,
+.dark textarea:focus,
+.dark select:focus {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* Fix for React Select and other custom components */
+.react-select__input input {
+  color: #000000 !important;
+}
+
+.dark .react-select__input input {
+  color: #ffffff !important;
+}
+
+/* Fix for any custom input classes */
+.custom-input,
+.form-input,
+.input-field {
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+}
+
+.dark .custom-input,
+.dark .form-input,
+.dark .input-field {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* Tailwind CSS overrides for all input elements and text readability */
+@layer components {
+  .input-black-text {
+    @apply text-black;
+  }
+  
+  /* Override any Tailwind text color classes on inputs - Force black text */
+  input.text-gray-300,
+  input.text-gray-400,
+  input.text-gray-500,
+  input.text-gray-600,
+  input.text-gray-700,
+  textarea.text-gray-300,
+  textarea.text-gray-400,
+  textarea.text-gray-500,
+  textarea.text-gray-600,
+  textarea.text-gray-700,
+  select.text-gray-300,
+  select.text-gray-400,
+  select.text-gray-500,
+  select.text-gray-600,
+  select.text-gray-700 {
+    color: #000000 !important;
+  }
+  
+  /* Form-specific overrides - Force black text on all form inputs */
+  form input,
+  form textarea,
+  form select,
+  .form-input,
+  .form-textarea,
+  .form-select {
+    color: #000000 !important;
+  }
+  
+  /* Make light gray text darker for better readability across the app */
+  .text-gray-500,
+  .text-gray-600 {
+    color: #000000 !important; /* Pure black for maximum readability */
+  }
+  
+  /* Specific overrides for medicine cards, POS interface, and content text */
+  .text-sm.text-gray-600,
+  p.text-gray-600,
+  span.text-gray-600,
+  div.text-gray-600,
+  .text-sm.text-gray-500,
+  p.text-gray-500,
+  span.text-gray-500,
+  div.text-gray-500 {
+    color: #000000 !important; /* Pure black for excellent readability */
+  }
+  
+  /* Additional aggressive overrides for Sales POS page */
+  [class*="text-gray"] {
+    color: #000000 !important;
+  }
+  
+  /* Target specific elements that might still be gray */
+  .border.border-gray-200 p,
+  .border.border-gray-200 span,
+  .bg-gray-50 span,
+  .bg-gray-50 div {
+    color: #000000 !important;
+  }
+  
+  /* Keep some elements intentionally lighter for visual hierarchy */
+  .text-gray-400 {
+    color: #6B7280 !important; /* Medium gray for placeholders and secondary info */
+  }
+  
+  /* Keep very light elements for icons and disabled states */
+  .text-gray-300 {
+    color: #D1D5DB !important;
+  }
+}
+
+/* Print-specific styles for invoice */
+@media print {
+  /* Hide everything first */
+  body * {
+    visibility: hidden;
+  }
+  
+  /* Show only invoice content */
+  #invoice-content,
+  #invoice-content * {
+    visibility: visible;
+  }
+  
+  /* Position invoice content for printing */
+  #invoice-content {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 20px;
+    background: white;
+    color: black;
+  }
+  
+  /* Hide print buttons and modals */
+  .print\:hidden {
+    display: none !important;
+  }
+  
+  /* Remove shadows for clean print */
+  .print\:shadow-none {
+    box-shadow: none !important;
+  }
+  
+  /* Ensure proper page breaks */
+  table {
+    page-break-inside: avoid;
+    border-collapse: collapse;
+    width: 100%;
+  }
+  
+  tr {
+    page-break-inside: avoid;
+  }
+  
+  /* Ensure borders show in print */
+  table, th, td {
+    border: 1px solid #000 !important;
+  }
+  
+  th, td {
+    padding: 8px !important;
+    text-align: left !important;
+  }
+  
+  /* Print colors */
+  .text-blue-600 {
+    color: #2563eb !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  
+  .bg-gray-100 {
+    background-color: #f3f4f6 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  
+  /* Ensure text is black and visible */
+  * {
+    color: black !important;
+  }
+  
+  /* Page settings */
+  @page {
+    margin: 0.5in;
+    size: A4;
+  }
+}
+
+/* Force black text on all form elements regardless of Tailwind classes */
+form input,
+form textarea,
+form select,
+.form-control,
+.form-field input,
+.form-field textarea,
+.form-field select {
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+}
+
+/* Specific overrides for common input patterns */
+input[class*="text-gray"],
+textarea[class*="text-gray"],
+select[class*="text-gray"] {
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+}
+
+/* Ensure black text in modals and popups */
+.modal input,
+.modal textarea,
+.modal select,
+.popup input,
+.popup textarea,
+.popup select,
+.dropdown input,
+.dropdown textarea,
+.dropdown select {
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
 }

@@ -1,0 +1,903 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS (Prisma SQLite compatibility)
+// ==========================================
+
+enum OrgType {
+  PHARMACY
+  DISTRIBUTOR
+  PLATFORM
+}
+
+enum OrgTier {
+  STANDARD
+  PREMIUM
+  ENTERPRISE
+}
+
+enum LinkStatus {
+  PENDING
+  APPROVED
+  SUSPENDED
+  REJECTED
+}
+
+enum UserRole {
+  // Existing roles (backward compatibility)
+  ADMIN
+  ACCOUNTANT
+  STOREKEEPER
+  
+  // Pharmacy roles (PharmaNet Pro)
+  PHARMACY_ADMIN
+  PHARMACIST
+  CASHIER
+  SALESMAN
+  
+  // Distributor roles
+  DISTRIBUTOR_ADMIN
+  DISTRIBUTOR_MANAGER
+  ACCOUNTS_OFFICER
+  DELIVERY_RIDER
+  
+  // Platform roles
+  PLATFORM_ADMIN
+  PLATFORM_SUPPORT
+}
+
+enum MedType {
+  TABLET
+  CAPSULE
+  SYRUP
+  SUSPENSION
+  OINTMENT
+  INHALER
+}
+
+enum OCRStatus {
+  QUEUED
+  PREPROCESSING
+  EXTRACTING
+  PARSING
+  REVIEW_NEEDED
+  CONFIRMED
+  IMPORTED
+  FAILED
+}
+
+enum BatchSource {
+  PURCHASED
+  TRANSFERRED
+  ADJUSTED
+  OCR_IMPORTED
+}
+
+enum POStatus {
+  DRAFT
+  SUBMITTED
+  ACKNOWLEDGED
+  PROCESSING
+  PARTIALLY_CONFIRMED
+  CONFIRMED
+  PACKED
+  DISPATCHED
+  DELAYED
+  DELIVERED
+  CANCELLED
+  REJECTED
+}
+
+enum POTrigger {
+  MANUAL
+  AI_AUTO
+  THRESHOLD
+  SCHEDULED
+}
+
+enum Urgency {
+  LOW
+  NORMAL
+  HIGH
+  CRITICAL
+}
+
+enum DOStatus {
+  PENDING
+  PACKED
+  DISPATCHED
+  IN_TRANSIT
+  DELIVERED
+  RETURN_INITIATED
+  CLOSED
+}
+
+enum RepTrigger {
+  STOCK_THRESHOLD
+  AI_FORECAST
+  EXPIRY_DEPLETION
+  SEASONAL
+  MANUAL
+}
+
+enum RepStatus {
+  PENDING
+  REVIEWED
+  CONVERTED_TO_PO
+  DISMISSED
+  EXPIRED
+}
+
+enum RouteStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum AlertType {
+  DRUG_RECALL
+  COUNTERFEIT_WARNING
+  SHORTAGE_ALERT
+  PRICE_REVISION
+  EXPIRY_BATCH_PULL
+  DRAP_NOTICE
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+  EMERGENCY
+}
+
+// ==========================================
+// CORE MULTI-TENANT TABLES
+// ==========================================
+
+model Organization {
+  id               String   @id @default(cuid())
+  name             String
+  type             OrgType  // PHARMACY | DISTRIBUTOR | PLATFORM
+  licenseNumber    String?  // DRAP license for pharmacies
+  gstNumber        String?
+  ntn              String?  // National Tax Number
+  city             String
+  province         String
+  address          String?
+  phone            String?
+  email            String?
+  logoUrl          String?
+  tier             OrgTier  @default(STANDARD) // STANDARD | PREMIUM | ENTERPRISE
+  isActive         Boolean  @default(true)
+  isVerified       Boolean  @default(false)    // DRAP-verified flag
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  // Relations
+  users            User[]
+  medicines        Medicine[]
+  batches          Batch[]
+  sales            Sale[]
+  purchases        Purchase[]
+  distributorLinks NetworkLink[] @relation("DistributorLinks")
+  pharmacyLinks    NetworkLink[] @relation("PharmacyLinks")
+  purchaseOrders   PurchaseOrder[]
+  warehouseStock   WarehouseStock[]
+  deliveryRoutes   DeliveryRoute[]
+  invoiceOCRJobs   InvoiceOCRJob[]
+  alertsIssued     DrugNetworkAlert[]
+  customers        Customer[]
+  suppliers        Supplier[]
+  returns          Return[]
+  expenses         Expense[]
+  auditLogs        AuditLog[]
+
+  @@index([city, type])
+  @@index([type, isActive])
+  @@map("organizations")
+}
+
+model NetworkLink {
+  id               String      @id @default(cuid())
+  distributorId    String
+  pharmacyId       String
+  status           LinkStatus  @default(PENDING)
+  creditLimit      Float       @default(0)
+  creditDays       Int         @default(0)
+  discountScheme   Json?       // Custom pricing tiers per relationship
+  approvedAt       DateTime?
+  approvedBy       String?
+  createdAt        DateTime    @default(now())
+
+  distributor      Organization @relation("DistributorLinks", fields: [distributorId], references: [id])
+  pharmacy         Organization @relation("PharmacyLinks", fields: [pharmacyId], references: [id])
+
+  @@unique([distributorId, pharmacyId])
+  @@index([pharmacyId, status])
+  @@map("network_links")
+}
+
+// ==========================================
+// USER MANAGEMENT
+// ==========================================
+
+model User {
+  id               String    @id @default(cuid())
+  organizationId   String    @default("default-org")
+  name             String
+  email            String    @unique
+  phone            String?
+  password         String    // bcrypt hashed
+  role             UserRole  @default(SALESMAN)
+  avatar           String?
+  pin              String?   // 4-digit POS PIN for quick login
+  isActive         Boolean   @default(true)
+  lastLoginAt      DateTime?
+  loginCount       Int       @default(0)
+  fcmToken         String?   // Firebase push notification token
+  preferredLang    String    @default("ur") // ur | en
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  sales            Sale[]
+  auditLogs        AuditLog[]
+  ocrJobsCreated   InvoiceOCRJob[]
+  purchaseOrders   PurchaseOrder[]
+  purchases        Purchase[]
+
+  @@index([organizationId, role, isActive])
+  @@map("users")
+}
+
+// ==========================================
+// INVENTORY & CATALOGUE
+// ==========================================
+
+model Medicine {
+  id               String    @id @default(cuid())
+  organizationId   String    @default("default-org")
+  name             String
+  genericName      String?   // INN Generic Name
+  salt             String?
+  strength         String?   // e.g. "500mg", "250mg/5ml"
+  type             MedType   @default(TABLET)
+  form             String?   // Oral, Topical, Injectable, Inhaler
+  drapRegNo        String?   // DRAP Registration Number
+  companyId        String
+  categoryId       String
+  minStock         Int       @default(10)
+  reorderPoint     Int       @default(20)  // AI-computed, updated weekly
+  reorderQty       Int       @default(100) // AI-recommended order qty
+  rackNo           String?
+  requiresPrescription Boolean @default(false)
+  isControlled     Boolean   @default(false) // Controlled substance flag
+  description      String?
+  searchTags       Json?     // SQLite array adaptation (Json list of tags)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  company          Company      @relation(fields: [companyId], references: [id])
+  category         Category     @relation(fields: [categoryId], references: [id])
+  batches          Batch[]
+  purchaseItems    PurchaseItem[]
+  saleItems        SaleItem[]
+  velocityMetrics  SalesVelocity[]
+  replenishments   ReplenishmentRequest[]
+
+  @@index([organizationId, name])
+  @@index([drapRegNo])
+  @@index([salt])
+  @@map("medicines")
+}
+
+model Batch {
+  id               String    @id @default(cuid())
+  organizationId   String    @default("default-org")
+  medicineId       String
+  batchNo          String
+  lotNo            String?   // Manufacturer lot
+  manufacturingDate DateTime?
+  expiryDate       DateTime
+  purchasePrice    Float
+  salePrice        Float
+  mrp              Float?
+  quantity         Int       @default(0)
+  reservedQty      Int       @default(0)  // Reserved for pending orders
+  gstPercent       Float     @default(0)
+  barcode          String?   @unique
+  qrCode           String?
+  storageCondition String?   // "Room temp", "Refrigerate 2-8°C"
+  isExpired        Boolean   @default(false)
+  isRecalled       Boolean   @default(false)
+  recallReason     String?
+  sourceType       BatchSource @default(PURCHASED) // PURCHASED | TRANSFERRED | ADJUSTED
+  sourcePurchaseId String?
+  suppliedBy       String?   // Supplier/Distributor org ID
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  medicine         Medicine  @relation(fields: [medicineId], references: [id])
+  saleItems        SaleItem[]
+  purchaseItems    PurchaseItem[]
+  stockMovements   StockMovement[]
+  coldChainLogs    ColdChainLog[]
+
+  @@unique([medicineId, batchNo])
+  @@index([organizationId, expiryDate])
+  @@index([organizationId, medicineId, quantity])
+  @@index([isExpired, isRecalled])
+  @@map("batches")
+}
+
+model WarehouseStock {
+  id               String   @id @default(cuid())
+  organizationId   String   // Distributor org
+  medicineId       String
+  batchNo          String
+  expiryDate       DateTime
+  purchasePrice    Float
+  tradePrice       Float    // Price offered to pharmacies
+  mrp              Float
+  availableQty     Int
+  reservedQty      Int      @default(0)
+  minOrderQty      Int      @default(1)   // MOQ
+  gstPercent       Float    @default(0)
+  isVisible        Boolean  @default(true) // Visible to connected pharmacies?
+  updatedAt        DateTime @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, expiryDate])
+  @@unique([organizationId, medicineId, batchNo])
+  @@map("warehouse_stock")
+}
+
+model Company {
+  id            String     @id @default(cuid())
+  name          String
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?
+  gstNumber     String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  medicines     Medicine[]
+
+  @@map("companies")
+}
+
+model Category {
+  id          String     @id @default(cuid())
+  name        String     @unique
+  description String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  medicines   Medicine[]
+
+  @@map("categories")
+}
+
+// ==========================================
+// CLIENT & SUPPLIER LEDGERS
+// ==========================================
+
+model Customer {
+  id               String   @id @default(cuid())
+  organizationId   String   @default("default-org")
+  name             String
+  phone            String?  @unique
+  email            String?
+  address          String?
+  totalSpent       Float    @default(0)
+  totalVisits      Int      @default(0)
+  discountTier     String   @default("REGULAR")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  sales            Sale[]
+
+  @@map("customers")
+}
+
+model Supplier {
+  id               String     @id @default(cuid())
+  organizationId   String     @default("default-org")
+  name             String
+  contactPerson    String?
+  phone            String?
+  email            String?
+  address          String?
+  gstNumber        String?
+  paymentTerms     String?
+  creditDays       Int        @default(0)
+  totalOutstanding Float      @default(0)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  purchases        Purchase[]
+
+  @@map("suppliers")
+}
+
+// ==========================================
+// TRANSACTIONS
+// ==========================================
+
+model Sale {
+  id            String        @id @default(cuid())
+  organizationId String       @default("default-org")
+  invoiceNo     String        @unique
+  date          DateTime      @default(now())
+  userId        String
+  customerId    String?
+  subtotal      Float
+  discount      Float         @default(0)
+  discountType  String        @default("FLAT")
+  gstAmount     Float         @default(0)
+  totalAmount   Float
+  paidAmount    Float         @default(0)
+  balanceAmount Float         @default(0)
+  paymentMode   String        @default("CASH")
+  paymentStatus String        @default("PAID")
+  remarks       String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  organization  Organization  @relation(fields: [organizationId], references: [id])
+  returns       Return[]
+  saleItems     SaleItem[]
+  customer      Customer?     @relation(fields: [customerId], references: [id])
+  user          User          @relation(fields: [userId], references: [id])
+
+  @@map("sales")
+}
+
+model SaleItem {
+  id         String   @id @default(cuid())
+  saleId     String
+  medicineId String
+  batchId    String
+  quantity   Int
+  rate       Float
+  discount   Float    @default(0)
+  gstAmount  Float    @default(0)
+  total      Float
+  createdAt  DateTime @default(now())
+  batch      Batch    @relation(fields: [batchId], references: [id])
+  medicine   Medicine @relation(fields: [medicineId], references: [id])
+  sale       Sale     @relation(fields: [saleId], references: [id])
+
+  @@map("sale_items")
+}
+
+model Purchase {
+  id            String         @id @default(cuid())
+  organizationId String        @default("default-org")
+  invoiceNo     String
+  date          DateTime       @default(now())
+  userId        String
+  supplierId    String
+  subtotal      Float
+  gstAmount     Float          @default(0)
+  totalAmount   Float
+  paidAmount    Float          @default(0)
+  balanceAmount Float          @default(0)
+  paymentStatus String         @default("PENDING")
+  remarks       String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  organization  Organization   @relation(fields: [organizationId], references: [id])
+  purchaseItems PurchaseItem[]
+  supplier      Supplier       @relation(fields: [supplierId], references: [id])
+  user          User           @relation(fields: [userId], references: [id])
+  returns       Return[]
+  ocrJobImported InvoiceOCRJob? @relation(fields: [ocrJobId], references: [id])
+  ocrJobId      String?        @unique
+
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id         String   @id @default(cuid())
+  purchaseId String
+  medicineId String
+  batchId    String
+  quantity   Int
+  rate       Float
+  gstAmount  Float    @default(0)
+  total      Float
+  createdAt  DateTime @default(now())
+  batch      Batch    @relation(fields: [batchId], references: [id])
+  medicine   Medicine @relation(fields: [medicineId], references: [id])
+  purchase   Purchase @relation(fields: [purchaseId], references: [id])
+
+  @@map("purchase_items")
+}
+
+model Return {
+  id            String       @id @default(cuid())
+  organizationId String      @default("default-org")
+  type          String
+  saleId        String?
+  purchaseId    String?
+  reason        String
+  quantity      Int
+  amount        Float
+  status        String       @default("PENDING")
+  date          DateTime     @default(now())
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  organization  Organization @relation(fields: [organizationId], references: [id])
+  purchase      Purchase?    @relation(fields: [purchaseId], references: [id])
+  sale          Sale?        @relation(fields: [saleId], references: [id])
+
+  @@map("returns")
+}
+
+model StockMovement {
+  id          String            @id @default(cuid())
+  batchId     String
+  type        String
+  quantity    Int
+  reason      String?
+  referenceId String?
+  date        DateTime          @default(now())
+  createdAt   DateTime          @default(now())
+  batch       Batch             @relation(fields: [batchId], references: [id])
+
+  @@map("stock_movements")
+}
+
+model Expense {
+  id            String   @id @default(cuid())
+  organizationId String  @default("default-org")
+  title         String
+  amount        Float
+  category      String?
+  description   String?
+  date          DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  organization  Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("expenses")
+}
+
+// ==========================================
+// SYSTEM AUDITING
+// ==========================================
+
+model AuditLog {
+  id            String   @id @default(cuid())
+  organizationId String  @default("default-org")
+  userId        String
+  action        String
+  tableName     String
+  recordId      String
+  oldData       Json?
+  newData       Json?
+  ipAddress     String?
+  createdAt     DateTime @default(now())
+
+  organization  Organization @relation(fields: [organizationId], references: [id])
+  user          User     @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
+
+// ==========================================
+// AI-OCR INVOICE PROCESSING
+// ==========================================
+
+model InvoiceOCRJob {
+  id               String      @id @default(cuid())
+  organizationId   String
+  createdBy        String      // User who uploaded
+  supplierOrgId    String?     // Matched distributor org
+  supplierName     String?     // Raw text extracted from invoice
+  imageUrl         String      // Cloud storage URL of uploaded invoice image
+  status           OCRStatus   @default(QUEUED)
+  rawExtractedText String?     // Full OCR output
+  parsedData       Json?       // Structured extraction result
+  confidenceScore  Float?      // 0.0 - 1.0 AI confidence
+  errorMessage     String?
+  processingTimeMs Int?
+  reviewedBy       String?     // User ID if manual correction needed
+  reviewedAt       DateTime?
+  importedToBatches Boolean    @default(false)
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  creator          User         @relation(fields: [createdBy], references: [id])
+  extractedLines   OCRLineItem[]
+  purchaseCreated  Purchase?
+
+  @@index([organizationId, status])
+  @@index([createdAt])
+  @@map("invoice_ocr_jobs")
+}
+
+model OCRLineItem {
+  id               String   @id @default(cuid())
+  jobId            String
+  rawText          String   // Raw extracted line
+  matchedMedicineId String? // DB match found?
+  medicineName     String?  // Extracted name
+  batchNo          String?
+  expiryDate       DateTime?
+  quantity         Int?
+  purchasePrice    Float?
+  tradePrice       Float?
+  mrp              Float?
+  gstPercent       Float?
+  discount         Float?
+  totalAmount      Float?
+  matchConfidence  Float?   // 0.0 - 1.0
+  isManuallyEdited Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  job              InvoiceOCRJob @relation(fields: [jobId], references: [id])
+
+  @@index([jobId])
+  @@map("ocr_line_items")
+}
+
+// ==========================================
+// PURCHASE ORDERS & LOGISTICS
+// ==========================================
+
+model PurchaseOrder {
+  id               String      @id @default(cuid())
+  poNumber         String      @unique // PO-2026-00001
+  pharmacyOrgId    String
+  distributorOrgId String
+  requestedBy      String      // User ID
+  status           POStatus    @default(DRAFT)
+  triggerType      POTrigger   @default(MANUAL)
+  totalItems       Int         @default(0)
+  estimatedTotal   Float       @default(0)
+  approvedTotal    Float?
+  urgencyLevel     Urgency     @default(NORMAL)
+  expectedDelivery DateTime?
+  actualDelivery   DateTime?
+  deliveryAddress  String?
+  notes            String?
+  rejectionReason  String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  pharmacy         Organization @relation(fields: [pharmacyOrgId], references: [id])
+  requestor        User         @relation(fields: [requestedBy], references: [id])
+  items            PurchaseOrderItem[]
+  distributionOrder DistributionOrder?
+
+  @@index([pharmacyOrgId, status])
+  @@index([distributorOrgId, status])
+  @@index([createdAt])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id               String   @id @default(cuid())
+  purchaseOrderId  String
+  medicineId       String
+  medicineName     String   // Denormalized for speed
+  requestedQty     Int
+  approvedQty      Int?
+  unitPrice        Float?   // Distributor confirms this
+  gstPercent       Float?
+  totalAmount      Float?
+  notes            String?  // "Urgent - only 3 strips left"
+  createdAt        DateTime @default(now())
+
+  purchaseOrder    PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+
+  @@index([purchaseOrderId])
+  @@map("purchase_order_items")
+}
+
+model DistributionOrder {
+  id               String      @id @default(cuid())
+  doNumber         String      @unique // DO-2026-00001
+  purchaseOrderId  String?     @unique
+  pharmacyOrgId    String
+  distributorOrgId String
+  status           DOStatus    @default(PENDING)
+  invoiceNo        String?
+  invoiceDate      DateTime?
+  subtotal         Float       @default(0)
+  discountAmount   Float       @default(0)
+  gstAmount        Float       @default(0)
+  totalAmount      Float       @default(0)
+  paidAmount       Float       @default(0)
+  balanceAmount    Float       @default(0)
+  paymentDueDate   DateTime?
+  paymentMode      String?
+  dispatchedAt     DateTime?
+  deliveredAt      DateTime?
+  riderId          String?     // Delivery staff user ID
+  trackingNotes    String?
+  pdfUrl           String?     // Generated invoice PDF
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  purchaseOrder    PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+  items            DistributionOrderItem[]
+  deliveryRoute    DeliveryRoute? @relation(fields: [deliveryRouteId], references: [id])
+  deliveryRouteId  String?
+
+  @@index([pharmacyOrgId, status])
+  @@index([distributorOrgId, status])
+  @@map("distribution_orders")
+}
+
+model DistributionOrderItem {
+  id                 String   @id @default(cuid())
+  distributionOrderId String
+  medicineId         String
+  batchNo            String
+  quantity           Int
+  rate               Float
+  gstPercent         Float    @default(0)
+  total              Float
+  createdAt          DateTime @default(now())
+
+  distributionOrder  DistributionOrder @relation(fields: [distributionOrderId], references: [id])
+
+  @@index([distributionOrderId])
+  @@map("distribution_order_items")
+}
+
+// ==========================================
+// AI & MACHINE LEARNING SUPPORTING TABLES
+// ==========================================
+
+model SalesVelocity {
+  id               String   @id @default(cuid())
+  organizationId   String
+  medicineId       String
+  date             DateTime
+  qtySold          Int      @default(0)
+  revenue          Float    @default(0)
+  avgDailySales    Float    @default(0)  // Rolling 30-day average
+  weeklyTrend      Float?   // +/- % vs prior week
+  sevenDayForecast Int?     // AI-predicted units needed next 7 days
+  updatedAt        DateTime @updatedAt
+
+  medicine         Medicine @relation(fields: [medicineId], references: [id])
+
+  @@unique([organizationId, medicineId, date])
+  @@index([organizationId, medicineId])
+  @@map("sales_velocities")
+}
+
+model ReplenishmentRequest {
+  id               String        @id @default(cuid())
+  organizationId   String
+  medicineId       String
+  triggerType      RepTrigger
+  currentStock     Int
+  reorderPoint     Int
+  suggestedQty     Int           // AI-recommended qty to order
+  urgencyScore     Float         // 0.0 - 1.0
+  daysToStockout   Float?        // Estimated days before zero stock
+  aiExplanation    String?       // Human-readable AI reasoning
+  status           RepStatus     @default(PENDING)
+  convertedToPOId  String?       // If pharmacist approved
+  dismissedReason  String?
+  createdAt        DateTime      @default(now())
+  reviewedAt       DateTime?
+
+  medicine         Medicine @relation(fields: [medicineId], references: [id])
+
+  @@index([organizationId, status])
+  @@index([organizationId, urgencyScore])
+  @@map("replenishment_requests")
+}
+
+model DemandForecast {
+  id               String   @id @default(cuid())
+  organizationId   String
+  medicineId       String
+  forecastDate     DateTime // Start of forecast week
+  forecastHorizon  Int      @default(7) // Days ahead
+  predictedUnits   Int
+  lowerBound       Int      // 80% confidence interval low
+  upperBound       Int      // 80% confidence interval high
+  modelVersion     String   // "v2.3-xgboost-seasonal"
+  accuracy         Float?   // Filled in retrospectively
+  inputFeatures    Json?    // Snapshot of features used
+  createdAt        DateTime @default(now())
+
+  @@unique([organizationId, medicineId, forecastDate])
+  @@index([organizationId, forecastDate])
+  @@map("demand_forecasts")
+}
+
+// ==========================================
+// LOGISTICS & IoT COLD CHAIN
+// ==========================================
+
+model DeliveryRoute {
+  id               String      @id @default(cuid())
+  organizationId   String      // Distributor
+  routeDate        DateTime
+  riderId          String
+  status           RouteStatus @default(PLANNED)
+  totalStops       Int
+  totalDistance    Float?      // km
+  estimatedTime    Int?        // minutes
+  optimizedOrder   Json        // Ordered array of stop pharmacy IDs
+  actualStartTime  DateTime?
+  actualEndTime    DateTime?
+  createdAt        DateTime    @default(now())
+
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  orders           DistributionOrder[]
+
+  @@index([organizationId, routeDate])
+  @@map("delivery_routes")
+}
+
+model ColdChainLog {
+  id               String   @id @default(cuid())
+  batchId          String
+  deviceId         String   // IoT sensor / logger device ID
+  temperature      Float    // Celsius
+  humidity         Float?   // %RH
+  location         String?  // Warehouse or GPS
+  isBreached       Boolean  @default(false)
+  breachThreshold  Float?   // Min/max temp limit exceeded
+  recordedAt       DateTime @default(now())
+
+  batch            Batch    @relation(fields: [batchId], references: [id])
+
+  @@index([batchId, recordedAt])
+  @@index([isBreached])
+  @@map("cold_chain_logs")
+}
+
+// ==========================================
+// REGULATORY COMPLIANCE & DRAP NOTICES
+// ==========================================
+
+model DrugNetworkAlert {
+  id               String      @id @default(cuid())
+  issuedByOrgId    String
+  alertType        AlertType
+  severity         AlertSeverity
+  title            String
+  description      String
+  affectedMedicines Json        // Array of { medicineId, batchNos[], reason }
+  drapReference    String?      // Official DRAP notice number
+  affectedCities   Json?        // SQLite array adaptation (Json list of cities)
+  acknowledgedBy   Json         @default("[]") // Array of { orgId, userId, timestamp }
+  isResolved       Boolean      @default(false)
+  resolvedAt       DateTime?
+  expiresAt        DateTime?
+  createdAt        DateTime     @default(now())
+
+  issuedBy         Organization @relation(fields: [issuedByOrgId], references: [id])
+
+  @@index([alertType, severity])
+  @@index([isResolved, createdAt])
+  @@map("drug_network_alerts")
+}
